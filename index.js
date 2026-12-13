@@ -3,35 +3,55 @@ const {
     useMultiFileAuthState,
     DisconnectReason,
     delay,
-    downloadMediaMessage
+    downloadMediaMessage,
+    fetchLatestBaileysVersion,
+    Browsers
 } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 
 const messageStore = new Map();
+const phoneNumber = "263776752205"; // <-- PUT YOUR NUMBER HERE (e.g. 263771234567)
 
 async function startBot() {
-    const { state, saveCreds } = await useMultiFileAuthState('auth_info');
+    const { state, saveCreds } = await useMultiFileAuthState('/tmp/bot/auth_info');
+    const { version } = await fetchLatestBaileysVersion();
 
     const sock = makeWASocket({
+        version,
         auth: state,
         logger: pino({ level: 'silent' }),
-        printQRInTerminal: false
+        printQRInTerminal: false,
+        browser: Browsers.ubuntu('Chrome')
     });
 
-    if (!sock.authState.creds.registered) {
-        const phoneNumber = "263776752205"; // <-- REPLACE WITH YOUR NUMBER (e.g. 263771234567)
-        await delay(3000);
-        const code = await sock.requestPairingCode(phoneNumber);
-        console.log(`Your Pairing Code: ${code}`);
-    }
+    let pairingRequested = false;
 
     sock.ev.on('creds.update', saveCreds);
 
-    sock.ev.on('connection.update', (update) => {
+    sock.ev.on('connection.update', async (update) => {
         const { connection, lastDisconnect } = update;
+
+        // Request Pairing Code only once socket is connecting/open
+        if ((connection === 'connecting' || !!update.qr) && !sock.authState.creds.registered && !pairingRequested) {
+            pairingRequested = true;
+            await delay(3000);
+            try {
+                const code = await sock.requestPairingCode(phoneNumber);
+                console.log(`\n==============================`);
+                console.log(`YOUR PAIRING CODE: ${code}`);
+                console.log(`==============================\n`);
+            } catch (err) {
+                console.log('Pairing error, retrying...', err.message);
+                pairingRequested = false;
+            }
+        }
+
         if (connection === 'close') {
             const shouldReconnect = lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-            if (shouldReconnect) startBot();
+            if (shouldReconnect) {
+                await delay(3000);
+                startBot();
+            }
         } else if (connection === 'open') {
             console.log('ALL-IN-ONE BOT ACTIVE!');
         }
@@ -166,4 +186,4 @@ async function startBot() {
 }
 
 startBot();
-  
+    
